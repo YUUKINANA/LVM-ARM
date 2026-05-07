@@ -1,0 +1,1936 @@
+
+    <!DOCTYPE html>
+    <html lang="zh-CN">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>VLM+机械臂控制平台</title>
+        <!-- Tailwind CSS CDN -->
+        <script src="https://cdn.tailwindcss.com"></script>
+        <!-- Font Awesome 图标 -->
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+        <!-- 自定义样式 -->
+        <style>
+            @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+            body {
+                font-family: 'Inter', sans-serif;
+                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                min-height: 100vh;
+                padding: 20px;
+            }
+            .glass-card {
+                background: rgba(255, 255, 255, 0.95);
+                backdrop-filter: blur(10px);
+                border-radius: 20px;
+                box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
+                border: 1px solid rgba(255, 255, 255, 0.2);
+            }
+            .camera-feed {
+                border-radius: 16px;
+                overflow: hidden;
+                box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+                background: #000;
+                min-height: 400px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }
+            .chat-bubble-user {
+                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                color: white;
+                border-radius: 18px 18px 4px 18px;
+                max-width: 80%;
+                margin-left: auto;
+            }
+            .chat-bubble-assistant {
+                background: #f1f5f9;
+                color: #334155;
+                border-radius: 18px 18px 18px 4px;
+                max-width: 80%;
+                margin-right: auto;
+            }
+            .typing-indicator {
+                display: flex;
+                align-items: center;
+                padding: 12px 16px;
+            }
+            .typing-dot {
+                width: 8px;
+                height: 8px;
+                border-radius: 50%;
+                background: #94a3b8;
+                margin: 0 3px;
+                animation: typing 1.4s infinite ease-in-out;
+            }
+            .typing-dot:nth-child(1) { animation-delay: -0.32s; }
+            .typing-dot:nth-child(2) { animation-delay: -0.16s; }
+            @keyframes typing {
+                0%, 80%, 100% { transform: scale(0.8); opacity: 0.5; }
+                40% { transform: scale(1); opacity: 1; }
+            }
+            .scrollbar-thin::-webkit-scrollbar {
+                width: 6px;
+            }
+            .scrollbar-thin::-webkit-scrollbar-track {
+                background: #f1f5f9;
+                border-radius: 10px;
+            }
+            .scrollbar-thin::-webkit-scrollbar-thumb {
+                background: #cbd5e1;
+                border-radius: 10px;
+            }
+            .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+                background: #94a3b8;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="container mx-auto max-w-7xl">
+            <!-- 标题栏 -->
+            <header class="mb-8">
+                <div class="flex flex-col md:flex-row justify-between items-center">
+                    <div class="mb-4 md:mb-0">
+                        <h1 class="text-3xl md:text-4xl font-bold text-white">
+                            <i class="fas fa-robot mr-3"></i>VLM+机械臂控制平台
+                        </h1>
+                        <p class="text-white/80 mt-2">
+                            实时相机画面 + 视觉语言模型对话
+                        </p>
+                    </div>
+                    <div class="flex items-center space-x-4">
+                        <div class="bg-white/20 backdrop-blur-sm px-4 py-2 rounded-full">
+                            <div class="flex items-center">
+                                <div class="w-3 h-3 bg-green-500 rounded-full mr-2 animate-pulse"></div>
+                                <span class="text-white text-sm font-medium">相机在线</span>
+                            </div>
+                        </div>
+                        <button onclick="location.reload()" class="bg-white text-indigo-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-100 transition-colors">
+                            <i class="fas fa-redo mr-2"></i>刷新
+                        </button>
+                    </div>
+                </div>
+            </header>
+
+            <!-- 主内容区域 -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <!-- 左侧:相机画面 -->
+                <div class="lg:col-span-2">
+                    <div class="glass-card p-6 h-full">
+                        <div class="flex justify-between items-center mb-4">
+                            <h2 class="text-xl font-semibold text-gray-800">
+                                <i class="fas fa-camera mr-2"></i>实时相机画面
+                            </h2>
+                            <div class="text-sm text-gray-600">
+                                <span id="fps-counter">--</span> FPS |
+                                <span id="resolution">640x480</span>
+                            </div>
+                        </div>
+
+                        <!-- 实时视频预览（小窗口） -->
+                        <div class="camera-feed" style="min-height:200px;max-height:300px;">
+                            <img id="video-feed" src="/video_feed"
+                                 class="w-full h-auto max-h-[30vh] object-contain"
+                                 alt="相机实时画面">
+                        </div>
+
+                        <!-- 固定参考照片（大窗口，主要交互区域） -->
+                        <div id="captured-photo-container" class="camera-feed mt-4 hidden" style="min-height:400px;">
+                            <img id="captured-photo-img"
+                                 class="w-full h-auto max-h-[50vh] object-contain cursor-crosshair"
+                                 alt="固定参考照片"
+                                 onclick="onCapturedPhotoClick(event)">
+                        </div>
+                        <div id="captured-photo-placeholder" class="mt-4 p-8 text-center text-gray-500 bg-gray-50 rounded-xl border-2 border-dashed border-gray-300">
+                            <i class="fas fa-camera fa-3x mb-3 text-gray-300"></i>
+                            <p class="text-lg font-medium">尚未拍摄参考照片</p>
+                            <p class="text-sm mt-1">先调整机械臂到俯拍位置，点击 "📷 拍摄参考照片"</p>
+                        </div>
+
+                        <div class="mt-4 space-y-4">
+                            <!-- 固定照片控制 -->
+                            <div class="flex flex-wrap items-center gap-3 p-3 bg-green-50 rounded-lg">
+                                <span class="text-gray-700 font-medium font-bold">固定照片:</span>
+                                <button onclick="captureReferencePhoto()" class="bg-green-500 text-white px-4 py-2 rounded-lg font-medium hover:bg-green-600 transition-colors">
+                                    <i class="fas fa-camera mr-2"></i>📷 拍摄参考照片
+                                </button>
+                                <button onclick="clearReferencePhoto()" class="bg-orange-100 text-orange-700 px-4 py-2 rounded-lg font-medium hover:bg-orange-200 transition-colors">
+                                    <i class="fas fa-times mr-2"></i>清除
+                                </button>
+                                <span id="capture-status" class="text-sm text-gray-600"></span>
+                            </div>
+
+                            <!-- 相机源控制 -->
+                            <div class="flex flex-wrap items-center gap-3 p-3 bg-blue-50 rounded-lg">
+                                <span class="text-gray-700 font-medium">相机源:</span>
+                                <select id="camera-source-select" class="px-3 py-2 border border-gray-300 rounded-lg bg-white">
+                                    <option value="local_image">本地图片</option>
+                                    <option value="webcam">笔记本相机</option>
+                                    <option value="arm_camera">机械臂相机</option>
+                                </select>
+                                <div class="flex items-center space-x-2">
+                                    <input type="file" id="camera-local-image-file" accept="image/*" class="hidden">
+                                    <button type="button" onclick="document.getElementById('camera-local-image-file').click()" class="bg-blue-100 text-blue-700 px-3 py-2 rounded-lg font-medium hover:bg-blue-200 transition-colors text-sm">
+                                        <i class="fas fa-folder-open mr-2"></i>选择文件
+                                    </button>
+                                    <input type="text" id="camera-local-image-path" class="w-48 px-3 py-2 border border-gray-300 rounded-lg text-sm" placeholder="或输入图片路径" title="本地图片路径">
+                                    <span id="camera-file-name" class="text-sm text-gray-600 truncate max-w-xs" title="已选择文件"></span>
+                                </div>
+                                <button onclick="restartCamera()" class="bg-green-500 text-white px-4 py-2 rounded-lg font-medium hover:bg-green-600 transition-colors">
+                                    <i class="fas fa-redo mr-2"></i>刷新画面
+                                </button>
+                                <span id="camera-source-status" class="text-sm text-gray-600"></span>
+                            </div>
+
+                            <!-- 原有相机控制按钮 -->
+                            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                                <button onclick="captureImage()" class="bg-indigo-100 text-indigo-700 px-4 py-2 rounded-lg font-medium hover:bg-indigo-200 transition-colors">
+                                    <i class="fas fa-camera-retro mr-2"></i>截图
+                                </button>
+                                <button onclick="toggleFullscreen()" class="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-200 transition-colors">
+                                    <i class="fas fa-expand mr-2"></i>全屏
+                                </button>
+                                <button onclick="adjustBrightness('+')" class="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-200 transition-colors">
+                                    <i class="fas fa-sun mr-2"></i>调亮
+                                </button>
+                                <button onclick="adjustBrightness('-')" class="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-200 transition-colors">
+                                    <i class="fas fa-moon mr-2"></i>调暗
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 右侧:聊天界面 -->
+                <div class="lg:col-span-1">
+                    <div class="glass-card p-6 h-full flex flex-col">
+                        <h2 class="text-xl font-semibold text-gray-800 mb-4">
+                            <i class="fas fa-comments mr-2"></i>视觉语言对话
+                        </h2>
+
+                        <!-- 消息显示区域 -->
+                        <div id="chat-messages" class="flex-grow overflow-y-auto mb-4 p-2 scrollbar-thin"
+                             style="max-height: 500px;">
+                            <!-- 初始欢迎消息 -->
+                            <div class="mb-4">
+                                <div class="chat-bubble-assistant p-4">
+                                    <div class="font-medium text-gray-700 mb-1">
+                                        <i class="fas fa-robot mr-2"></i>VLM助手
+                                    </div>
+                                    <p>你好!我是视觉语言模型助手。我可以分析相机画面并回答你的问题。请发送消息开始对话。</p>
+                                    <div class="text-xs text-gray-500 mt-2">提示:我会基于当前相机画面回答你的问题</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 输入区域 -->
+                        <div class="mt-auto">
+                            <div class="relative">
+                                <textarea id="message-input"
+                                          class="w-full p-4 pr-12 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent resize-none"
+                                          rows="3"
+                                          placeholder="输入你的问题... (例如:画面中有什么物体?机械臂应该抓取哪个?)"
+                                          onkeydown="if(event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendMessage(); }"></textarea>
+                                <button onclick="sendMessage()"
+                                        id="send-button"
+                                        class="absolute right-3 bottom-3 bg-gradient-to-r from-indigo-600 to-purple-600 text-white p-3 rounded-xl hover:from-indigo-700 hover:to-purple-700 transition-all shadow-md hover:shadow-lg">
+                                    <i class="fas fa-paper-plane"></i>
+                                </button>
+                            </div>
+                            <div class="flex justify-between items-center mt-3 text-sm text-gray-600">
+                                <div>
+                                    <i class="fas fa-lightbulb mr-1"></i>
+                                    按 <kbd class="px-2 py-1 bg-gray-100 rounded">Enter</kbd> 发送,<kbd class="px-2 py-1 bg-gray-100 rounded">Shift+Enter</kbd> 换行
+                                </div>
+                                <div id="status-indicator" class="text-green-600">
+                                    <i class="fas fa-circle mr-1"></i>就绪
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 机械臂控制面板 -->
+            <div class="mt-8">
+                <div class="glass-card p-6">
+                    <div class="flex justify-between items-center mb-4">
+                        <h2 class="text-xl font-semibold text-gray-800">
+                            <i class="fas fa-robot mr-2"></i>机械臂手动控制
+                        </h2>
+                        <div class="flex items-center space-x-2">
+                            <div id="arm-status-indicator" class="flex items-center">
+                                <div class="w-3 h-3 bg-gray-400 rounded-full mr-2"></div>
+                                <span class="text-sm text-gray-600">等待连接</span>
+                            </div>
+                            <button onclick="toggleArmPanel()" class="text-gray-500 hover:text-gray-700">
+                                <i class="fas fa-chevron-down"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="arm-control-panel" class="transition-all duration-300">
+                        <!-- 步长设置 -->
+                        <div class="mb-6 bg-blue-50 p-4 rounded-lg">
+                            <h3 class="text-lg font-medium text-gray-700 mb-3">步长设置</h3>
+                            <div class="flex items-center space-x-4">
+                                <div class="flex items-center">
+                                    <label class="text-gray-700 mr-2">步长 (度):</label>
+                                    <input type="number" id="step-size" class="w-24 px-3 py-2 border border-gray-300 rounded-lg text-center"
+                                           value="5.0" step="0.5" min="0.1" max="30.0">
+                                </div>
+                                <div class="text-sm text-gray-600">
+                                    控制关节 +/- 按钮的角度增量
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 关节角度控制 -->
+                        <div class="mb-6">
+                            <div class="flex justify-between items-center mb-3">
+                                <h3 class="text-lg font-medium text-gray-700">关节角度控制 (6轴)</h3>
+                                <button onclick="sendAllJoints()" class="bg-indigo-100 text-indigo-700 px-4 py-2 rounded-lg font-medium hover:bg-indigo-200 transition-colors">
+                                    <i class="fas fa-paper-plane mr-2"></i>一键发送所有坐标
+                                </button>
+                            </div>
+                            <div id="joint-controls" class="space-y-3">
+                                <!-- 关节控制行将通过JavaScript动态生成 -->
+                                <div class="text-center text-gray-500 py-4">
+                                    <i class="fas fa-spinner fa-spin mr-2"></i>加载中...
+                                </div>
+                            </div>
+                            <div class="mt-4 flex space-x-3">
+                                <button onclick="moveArmToHome()" class="bg-blue-100 text-blue-700 px-4 py-2 rounded-lg font-medium hover:bg-blue-200 transition-colors">
+                                    <i class="fas fa-home mr-2"></i>回零位
+                                </button>
+                                <button onclick="stopArm()" class="bg-red-100 text-red-700 px-4 py-2 rounded-lg font-medium hover:bg-red-200 transition-colors">
+                                    <i class="fas fa-stop mr-2"></i>紧急停止
+                                </button>
+                                <button onclick="refreshArmStatus()" class="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-200 transition-colors">
+                                    <i class="fas fa-redo mr-2"></i>刷新状态
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- XYZ末端控制 (新) -->
+                        <div class="mb-6 bg-green-50 p-4 rounded-lg">
+                            <h3 class="text-lg font-medium text-gray-700 mb-3">
+                                <i class="fas fa-crosshairs mr-2"></i>XYZ末端控制 (MoveL)
+                            </h3>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <!-- XYZ坐标输入 -->
+                                <div>
+                                    <div class="grid grid-cols-3 gap-2 mb-3">
+                                        <div>
+                                            <label class="block text-sm text-gray-600">X (米)</label>
+                                            <input type="number" id="movel-x" class="w-full px-2 py-1 border border-gray-300 rounded-lg" step="0.01" value="0.0">
+                                        </div>
+                                        <div>
+                                            <label class="block text-sm text-gray-600">Y (米)</label>
+                                            <input type="number" id="movel-y" class="w-full px-2 py-1 border border-gray-300 rounded-lg" step="0.01" value="0.0">
+                                        </div>
+                                        <div>
+                                            <label class="block text-sm text-gray-600">Z (米)</label>
+                                            <input type="number" id="movel-z" class="w-full px-2 py-1 border border-gray-300 rounded-lg" step="0.01" value="0.1">
+                                        </div>
+                                    </div>
+                                    <button onclick="moveToXYZ()" class="w-full bg-green-500 text-white px-4 py-2 rounded-lg font-medium hover:bg-green-600 transition-colors">
+                                        <i class="fas fa-play mr-2"></i>移动到XYZ
+                                    </button>
+                                </div>
+                                <!-- 相对移动按钮 -->
+                                <div>
+                                    <label class="block text-sm text-gray-600 mb-2">相对移动</label>
+                                    <div class="grid grid-cols-3 gap-2">
+                                        <div></div>
+                                        <button onclick="moveRelative(0.05,0,0)" class="bg-blue-100 text-blue-700 py-2 rounded-lg font-medium hover:bg-blue-200 text-sm" title="前(X+)">
+                                            <i class="fas fa-arrow-up"></i> 前
+                                        </button>
+                                        <div></div>
+                                        <button onclick="moveRelative(0,0.05,0)" class="bg-blue-100 text-blue-700 py-2 rounded-lg font-medium hover:bg-blue-200 text-sm" title="左(Y+)">
+                                            <i class="fas fa-arrow-left"></i> 左
+                                        </button>
+                                        <button onclick="moveToHome()" class="bg-yellow-100 text-yellow-700 py-2 rounded-lg font-medium hover:bg-yellow-200 text-sm" title="回零位">
+                                            <i class="fas fa-home"></i> 回零
+                                        </button>
+                                        <button onclick="moveRelative(0,-0.05,0)" class="bg-blue-100 text-blue-700 py-2 rounded-lg font-medium hover:bg-blue-200 text-sm" title="右(Y-)">
+                                            <i class="fas fa-arrow-right"></i> 右
+                                        </button>
+                                        <button onclick="moveRelative(0,0,0.02)" class="bg-purple-100 text-purple-700 py-2 rounded-lg font-medium hover:bg-purple-200 text-sm" title="上(Z+)">
+                                            <i class="fas fa-arrow-up"></i> 上
+                                        </button>
+                                        <button onclick="moveRelative(-0.05,0,0)" class="bg-blue-100 text-blue-700 py-2 rounded-lg font-medium hover:bg-blue-200 text-sm" title="后(X-)">
+                                            <i class="fas fa-arrow-down"></i> 后
+                                        </button>
+                                        <button onclick="moveRelative(0,0,-0.02)" class="bg-purple-100 text-purple-700 py-2 rounded-lg font-medium hover:bg-purple-200 text-sm" title="下(Z-)">
+                                            <i class="fas fa-arrow-down"></i> 下
+                                        </button>
+                                    </div>
+                                    <div class="mt-2 text-xs text-gray-500 text-center">
+                                        左=Y+ 右=Y- 前=X+ 后=X- 上=Z+ 下=Z-  (X=前, Y=左)
+                                    </div>
+                                </div>
+                            </div>
+                            <!-- 当前末端位姿显示 -->
+                            <div id="arm-pose-display" class="mt-3 p-2 bg-white rounded-lg border text-sm text-gray-600">
+                                等待获取末端位姿...
+                            </div>
+                        </div>
+
+                        <!-- 预设位置管理 -->
+                        <div class="mb-6">
+                            <h3 class="text-lg font-medium text-gray-700 mb-3">预设位置管理</h3>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                <div class="bg-gray-50 p-4 rounded-lg">
+                                    <h4 class="font-medium text-gray-700 mb-2">保存预设</h4>
+                                    <div class="space-y-3">
+                                        <div>
+                                            <label class="block text-sm text-gray-600 mb-1">预设名称</label>
+                                            <input type="text" id="preset-name"
+                                                   class="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                                                   placeholder="输入预设名称">
+                                        </div>
+                                        <button onclick="savePreset()" class="w-full bg-green-100 text-green-700 px-4 py-2 rounded-lg font-medium hover:bg-green-200 transition-colors">
+                                            <i class="fas fa-save mr-2"></i>保存当前位置
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div class="bg-gray-50 p-4 rounded-lg">
+                                    <h4 class="font-medium text-gray-700 mb-2">预设列表</h4>
+                                    <div class="mb-3" style="max-height: 200px; overflow-y: auto;">
+                                        <div id="preset-list" class="space-y-2">
+                                            <div class="text-center text-gray-500 py-4">
+                                                暂无预设,请先保存
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <button onclick="refreshPresets()" class="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-200 transition-colors">
+                                        <i class="fas fa-redo mr-2"></i>刷新列表
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 系统控制 -->
+                        <div class="mb-6">
+                            <h3 class="text-lg font-medium text-gray-700 mb-3">系统控制</h3>
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                <button onclick="safeShutdown()" class="bg-orange-100 text-orange-700 px-4 py-2 rounded-lg font-medium hover:bg-orange-200 transition-colors">
+                                    <i class="fas fa-power-off mr-2"></i>安全关闭 (先回零再断电)
+                                </button>
+                                <button onclick="emergencyPowerOff()" class="bg-red-100 text-red-700 px-4 py-2 rounded-lg font-medium hover:bg-red-200 transition-colors">
+                                    <i class="fas fa-bolt mr-2"></i>紧急断电 (不回零)
+                                </button>
+                                <button onclick="stopArm()" class="bg-red-100 text-red-700 px-4 py-2 rounded-lg font-medium hover:bg-red-200 transition-colors">
+                                    <i class="fas fa-stop mr-2"></i>急停 (停止运动)
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 夹爪控制 -->
+                        <div class="mb-6">
+                            <h3 class="text-lg font-medium text-gray-700 mb-3">夹爪控制</h3>
+                            <div class="flex space-x-3">
+                                <button onclick="controlGripper('pick')" class="bg-green-100 text-green-700 px-4 py-2 rounded-lg font-medium hover:bg-green-200 transition-colors">
+                                    <i class="fas fa-hand-rock mr-2"></i>抓取
+                                </button>
+                                <button onclick="controlGripper('release')" class="bg-yellow-100 text-yellow-700 px-4 py-2 rounded-lg font-medium hover:bg-yellow-200 transition-colors">
+                                    <i class="fas fa-hand-paper mr-2"></i>释放
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 电源控制 -->
+                        <div class="mb-6">
+                            <h3 class="text-lg font-medium text-gray-700 mb-3">电源控制</h3>
+                            <div class="flex space-x-3">
+                                <button onclick="controlArmPower(1)" class="bg-green-100 text-green-700 px-4 py-2 rounded-lg font-medium hover:bg-green-200 transition-colors">
+                                    <i class="fas fa-power-off mr-2"></i>上电
+                                </button>
+                                <button onclick="controlArmPower(0)" class="bg-red-100 text-red-700 px-4 py-2 rounded-lg font-medium hover:bg-red-200 transition-colors">
+                                    <i class="fas fa-power-off mr-2"></i>断电
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 手眼标定 -->
+                        <div class="mb-6 bg-indigo-50 p-4 rounded-lg">
+                            <h3 class="text-lg font-medium text-gray-700 mb-3">
+                                <i class="fas fa-crosshairs mr-2"></i>手眼标定
+                            </h3>
+                            <div class="text-xs text-gray-500 mb-2">
+                                移臂到不同角度让相机拍摄棋盘格, 每拍一张记录一组样本
+                            </div>
+                            <div class="mb-2">
+                                <button onclick="takeCalibSample()" class="w-full bg-blue-100 text-blue-700 px-4 py-2 rounded-lg font-medium hover:bg-blue-200 transition-colors">
+                                    <i class="fas fa-camera mr-2"></i>拍摄样本
+                                </button>
+                                <div id="calib-sample-status" class="mt-1 text-xs text-gray-500">尚未采集样本</div>
+                            </div>
+                            <div class="flex space-x-2 mb-2">
+                                <button onclick="solveHandEye()" class="flex-1 bg-green-100 text-green-700 px-3 py-2 rounded-lg text-sm font-medium hover:bg-green-200 transition-colors">
+                                    <i class="fas fa-check mr-1"></i>求解标定
+                                </button>
+                                <button onclick="clearCalibSamples()" class="flex-1 bg-gray-100 text-gray-600 px-3 py-2 rounded-lg text-sm hover:bg-gray-200 transition-colors">
+                                    <i class="fas fa-trash mr-1"></i>清除
+                                </button>
+                            </div>
+                            <div class="mb-2">
+                                <button onclick="testCalibration()" class="w-full bg-purple-100 text-purple-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-purple-200 transition-colors">
+                                    <i class="fas fa-bullseye mr-1"></i>测试: 点击相机画面 -> 臂移动到该点
+                                </button>
+                                <div id="test-result" class="mt-1 text-xs text-gray-500"></div>
+                            </div>
+                            <div id="calib-result" class="text-xs text-gray-600"></div>
+                        </div>
+
+                        <!-- 状态显示 -->
+                        <div class="bg-gray-50 p-4 rounded-lg">
+                            <h3 class="text-lg font-medium text-gray-700 mb-2">当前状态</h3>
+                            <div id="arm-status-display" class="text-sm text-gray-600">
+                                等待获取机械臂状态...
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 页脚 -->
+            <footer class="mt-8 text-center text-white/70 text-sm">
+                <p>VLM+机械臂控制平台 © 2026 | 基于 FastAPI + Qwen-VL-Max + Orbbec Femto Bolt</p>
+                <p class="mt-1">相机状态: <span id="camera-status" class="font-medium">在线</span> | 对话历史: <span id="history-count">0</span> 条</p>
+            </footer>
+        </div>
+
+        <!-- JavaScript -->
+        <script>
+            // 全局变量
+            let messageCount = 0;
+            let fpsCounter = 0;
+            let lastFpsTime = Date.now();
+
+            // 更新FPS计数
+            setInterval(() => {
+                const now = Date.now();
+                const elapsed = now - lastFpsTime;
+                if (elapsed > 1000) {
+                    document.getElementById('fps-counter').textContent = fpsCounter;
+                    fpsCounter = 0;
+                    lastFpsTime = now;
+                }
+            }, 1000);
+
+            // 视频流帧计数
+            const videoFeed = document.getElementById('video-feed');
+            videoFeed.onload = () => {
+                fpsCounter++;
+            };
+
+            // 发送消息
+            async function sendMessage() {
+                const input = document.getElementById('message-input');
+                const message = input.value.trim();
+                const sendButton = document.getElementById('send-button');
+                const statusIndicator = document.getElementById('status-indicator');
+
+                if (!message) return;
+
+                // 禁用输入和按钮
+                input.disabled = true;
+                sendButton.disabled = true;
+                sendButton.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+                statusIndicator.innerHTML = '<i class="fas fa-circle mr-1"></i>处理中...';
+                statusIndicator.className = 'text-yellow-600';
+
+                // 添加用户消息到聊天界面
+                addMessage('user', message);
+
+                // 清空输入框
+                input.value = '';
+
+                // 添加"思考中"占位符
+                const thinkingId = addThinkingIndicator();
+
+                try {
+                    // 发送请求到后端
+                    const response = await fetch('/chat', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                        },
+                        body: JSON.stringify({ message: message })
+                    });
+
+                    // 移除"思考中"占位符
+                    removeThinkingIndicator(thinkingId);
+
+                    if (response.ok) {
+                        const data = await response.json();
+
+                        // 如果返回了标注图片，更新固定照片显示
+                        if (data.annotated_image) {
+                            const container = document.getElementById('captured-photo-container');
+                            const img = document.getElementById('captured-photo-img');
+                            const placeholder = document.getElementById('captured-photo-placeholder');
+                            img.src = 'data:image/jpeg;base64,' + data.annotated_image;
+                            container.classList.remove('hidden');
+                            placeholder.classList.add('hidden');
+                            // 在状态栏显示检测信息
+                            const status = document.getElementById('capture-status');
+                            if (data.object_count) {
+                                status.innerHTML = 'VLM 检测到 <strong>' + data.object_count + '</strong> 个物体，点击照片可定位';
+                                status.className = 'text-sm text-blue-600 font-medium';
+                            }
+                        }
+
+                        // 添加助手回复
+                        addMessage('assistant', data.reply);
+                        statusIndicator.innerHTML = '<i class="fas fa-circle mr-1"></i>就绪';
+                        statusIndicator.className = 'text-green-600';
+                    } else {
+                        const error = await response.text();
+                        addMessage('assistant', `抱歉,请求失败: ${error}`);
+                        statusIndicator.innerHTML = '<i class="fas fa-circle mr-1"></i>错误';
+                        statusIndicator.className = 'text-red-600';
+                    }
+                } catch (error) {
+                    removeThinkingIndicator(thinkingId);
+                    addMessage('assistant', `网络错误: ${error.message}`);
+                    statusIndicator.innerHTML = '<i class="fas fa-circle mr-1"></i>错误';
+                    statusIndicator.className = 'text-red-600';
+                } finally {
+                    // 重新启用输入和按钮
+                    input.disabled = false;
+                    sendButton.disabled = false;
+                    sendButton.innerHTML = '<i class="fas fa-paper-plane"></i>';
+                    input.focus();
+
+                    // 3秒后重置状态指示器
+                    setTimeout(() => {
+                        statusIndicator.innerHTML = '<i class="fas fa-circle mr-1"></i>就绪';
+                        statusIndicator.className = 'text-green-600';
+                    }, 3000);
+                }
+            }
+
+            // 添加消息到聊天界面
+            function addMessage(role, content) {
+                const chatMessages = document.getElementById('chat-messages');
+                const messageId = 'msg-' + Date.now();
+
+                const messageDiv = document.createElement('div');
+                messageDiv.className = 'mb-4';
+                messageDiv.id = messageId;
+
+                if (role === 'user') {
+                    messageDiv.innerHTML = `
+                        <div class="chat-bubble-user p-4">
+                            <div class="font-medium text-white/90 mb-1">
+                                <i class="fas fa-user mr-2"></i>你
+                            </div>
+                            <p class="text-white">${escapeHtml(content)}</p>
+                            <div class="text-xs text-white/70 mt-2 text-right">${new Date().toLocaleTimeString()}</div>
+                        </div>
+                    `;
+                } else {
+                    messageDiv.innerHTML = `
+                        <div class="chat-bubble-assistant p-4">
+                            <div class="font-medium text-gray-700 mb-1">
+                                <i class="fas fa-robot mr-2"></i>VLM助手
+                            </div>
+                            <p class="text-gray-800">${escapeHtml(content)}</p>
+                            <div class="text-xs text-gray-500 mt-2">${new Date().toLocaleTimeString()}</div>
+                        </div>
+                    `;
+                }
+
+                chatMessages.appendChild(messageDiv);
+                chatMessages.scrollTop = chatMessages.scrollHeight;
+                messageCount++;
+                document.getElementById('history-count').textContent = messageCount;
+
+                return messageId;
+            }
+
+            // 添加"思考中"指示器
+            function addThinkingIndicator() {
+                const chatMessages = document.getElementById('chat-messages');
+                const thinkingId = 'thinking-' + Date.now();
+
+                const thinkingDiv = document.createElement('div');
+                thinkingDiv.className = 'mb-4';
+                thinkingDiv.id = thinkingId;
+
+                thinkingDiv.innerHTML = `
+                    <div class="chat-bubble-assistant p-4">
+                        <div class="font-medium text-gray-700 mb-1">
+                            <i class="fas fa-robot mr-2"></i>VLM助手
+                        </div>
+                        <div class="typing-indicator">
+                            <div class="typing-dot"></div>
+                            <div class="typing-dot"></div>
+                            <div class="typing-dot"></div>
+                            <span class="ml-3 text-gray-600">思考中...</span>
+                        </div>
+                    </div>
+                `;
+
+                chatMessages.appendChild(thinkingDiv);
+                chatMessages.scrollTop = chatMessages.scrollHeight;
+                return thinkingId;
+            }
+
+            // 移除"思考中"指示器
+            function removeThinkingIndicator(id) {
+                const element = document.getElementById(id);
+                if (element) {
+                    element.remove();
+                }
+            }
+
+            // 截图功能
+            function captureImage() {
+                const videoFeed = document.getElementById('video-feed');
+                const canvas = document.createElement('canvas');
+                canvas.width = videoFeed.videoWidth || videoFeed.naturalWidth || 640;
+                canvas.height = videoFeed.videoHeight || videoFeed.naturalHeight || 480;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(videoFeed, 0, 0);
+
+                const link = document.createElement('a');
+                link.download = `capture-${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
+                link.href = canvas.toDataURL('image/png');
+                link.click();
+
+                // 显示通知
+                showToast('截图已保存', 'success');
+            }
+
+            // 全屏切换
+            function toggleFullscreen() {
+                const cameraFeed = document.querySelector('.camera-feed');
+                if (!document.fullscreenElement) {
+                    if (cameraFeed.requestFullscreen) {
+                        cameraFeed.requestFullscreen();
+                    }
+                } else {
+                    if (document.exitFullscreen) {
+                        document.exitFullscreen();
+                    }
+                }
+            }
+
+            // 亮度调整(模拟)
+            function adjustBrightness(direction) {
+                const videoFeed = document.getElementById('video-feed');
+                let filter = videoFeed.style.filter || '';
+                const match = filter.match(/brightness\((\d+%)\)/);
+                let brightness = match ? parseInt(match[1]) : 100;
+
+                if (direction === '+') {
+                    brightness = Math.min(brightness + 20, 200);
+                } else {
+                    brightness = Math.max(brightness - 20, 20);
+                }
+
+                videoFeed.style.filter = `brightness(${brightness}%)`;
+                showToast(`亮度调整到 ${brightness}%`, 'info');
+            }
+
+            // 显示Toast通知
+            function showToast(message, type = 'info') {
+                const toast = document.createElement('div');
+                toast.className = `fixed top-4 right-4 px-6 py-3 rounded-lg shadow-lg text-white font-medium z-50 transform transition-transform duration-300 ${
+                    type === 'success' ? 'bg-green-600' :
+                    type === 'error' ? 'bg-red-600' : 'bg-blue-600'
+                }`;
+                toast.textContent = message;
+                document.body.appendChild(toast);
+
+                setTimeout(() => {
+                    toast.style.transform = 'translateX(100%)';
+                    setTimeout(() => toast.remove(), 300);
+                }, 3000);
+            }
+
+            // HTML转义
+            function escapeHtml(text) {
+                const div = document.createElement('div');
+                div.textContent = text;
+                return div.innerHTML;
+            }
+
+            // 页面加载完成后初始化
+            document.addEventListener('DOMContentLoaded', function() {
+                document.getElementById('message-input').focus();
+
+                // 检查相机状态
+                setInterval(async () => {
+                    try {
+                        const response = await fetch('/health');
+                        if (response.ok) {
+                            document.getElementById('camera-status').textContent = '在线';
+                            document.getElementById('camera-status').className = 'font-medium text-green-400';
+                        } else {
+                            document.getElementById('camera-status').textContent = '离线';
+                            document.getElementById('camera-status').className = 'font-medium text-red-400';
+                        }
+                    } catch (error) {
+                        document.getElementById('camera-status').textContent = '错误';
+                        document.getElementById('camera-status').className = 'font-medium text-red-400';
+                    }
+                }, 5000);
+            });
+
+            // ==================== 机械臂控制函数 ====================
+            let armPanelVisible = true;
+
+            function toggleArmPanel() {
+                armPanelVisible = !armPanelVisible;
+                const panel = document.getElementById('arm-control-panel');
+                const button = document.querySelector('#arm-control-panel + button i');
+                if (armPanelVisible) {
+                    panel.style.maxHeight = panel.scrollHeight + 'px';
+                    panel.style.opacity = '1';
+                    button.className = 'fas fa-chevron-down';
+                } else {
+                    panel.style.maxHeight = '0';
+                    panel.style.opacity = '0';
+                    button.className = 'fas fa-chevron-up';
+                }
+            }
+
+            // 获取当前步长
+            function getStepSize() {
+                const stepInput = document.getElementById('step-size');
+                if (!stepInput) return 5.0; // 默认值
+                const step = parseFloat(stepInput.value);
+                return isNaN(step) || step < 0.1 ? 5.0 : step;
+            }
+
+            // 设置步长
+            function setStepSize(step) {
+                const stepInput = document.getElementById('step-size');
+                if (stepInput) {
+                    stepInput.value = step.toFixed(1);
+                }
+            }
+
+            // 初始化面板状态
+            document.addEventListener('DOMContentLoaded', function() {
+                const panel = document.getElementById('arm-control-panel');
+                panel.style.maxHeight = panel.scrollHeight + 'px';
+                panel.style.opacity = '1';
+                // 初始加载机械臂状态
+                refreshArmStatus();
+                // 每2秒更新一次状态
+                setInterval(refreshArmStatus, 2000);
+            });
+
+            // 刷新机械臂状态
+            async function refreshArmStatus() {
+                try {
+                    const response = await fetch('/arm/status');
+                    if (response.ok) {
+                        const data = await response.json();
+                        updateArmStatusUI(data);
+                        updateJointControls(data);
+                    } else {
+                        updateArmStatusUI({ connected: false, error: '无法连接机械臂' });
+                    }
+                } catch (error) {
+                    updateArmStatusUI({ connected: false, error: error.message });
+                }
+            }
+
+            // 更新机械臂状态显示
+            function updateArmStatusUI(status) {
+                const indicator = document.getElementById('arm-status-indicator');
+                const statusDisplay = document.getElementById('arm-status-display');
+
+                if (status.connected) {
+                    // 更新指示灯
+                    indicator.innerHTML = `
+                        <div class="w-3 h-3 bg-green-500 rounded-full mr-2 animate-pulse"></div>
+                        <span class="text-sm text-green-600">已连接</span>
+                    `;
+                    // 更新状态文本
+                    let statusText = `<div class="grid grid-cols-2 gap-2">`;
+                    if (status.angles) {
+                        status.angles.forEach((angle, i) => {
+                            statusText += `<div class="text-gray-700">关节${i+1}: <span class="font-medium">${angle.toFixed(2)}°</span></div>`;
+                        });
+                    }
+                    statusText += `</div>`;
+                    statusDisplay.innerHTML = statusText;
+                } else {
+                    indicator.innerHTML = `
+                        <div class="w-3 h-3 bg-red-500 rounded-full mr-2"></div>
+                        <span class="text-sm text-red-600">未连接</span>
+                    `;
+                    statusDisplay.innerHTML = `连接失败: ${status.error || '未知错误'}`;
+                }
+            }
+
+            // 更新关节控制界面
+            function updateJointControls(status) {
+                if (!status.connected || !status.angles) return;
+
+                const container = document.getElementById('joint-controls');
+                let html = '';
+
+                status.angles.forEach((angle, index) => {
+                    html += `
+                    <div class="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                        <div class="flex items-center">
+                            <span class="font-medium text-gray-700 w-16">关节${index+1}</span>
+                            <span class="text-gray-600 ml-2 w-20">${angle.toFixed(2)}°</span>
+                        </div>
+                        <div class="flex space-x-2">
+                            <button onclick="adjustJointWithStep(${index}, -1)" class="w-8 h-8 flex items-center justify-center bg-gray-200 text-gray-700 rounded-full hover:bg-gray-300">
+                                <i class="fas fa-minus text-xs"></i>
+                            </button>
+                            <button onclick="adjustJointWithStep(${index}, 1)" class="w-8 h-8 flex items-center justify-center bg-gray-200 text-gray-700 rounded-full hover:bg-gray-300">
+                                <i class="fas fa-plus text-xs"></i>
+                            </button>
+                            <input type="number" id="joint-input-${index}"
+                                   class="w-20 px-2 py-1 border border-gray-300 rounded text-sm"
+                                   value="${angle.toFixed(2)}" step="0.5" placeholder="角度">
+                            <button onclick="moveJoint(${index})" class="px-3 py-1 bg-blue-100 text-blue-700 rounded text-sm hover:bg-blue-200">
+                                移动
+                            </button>
+                        </div>
+                    </div>
+                    `;
+                });
+
+                container.innerHTML = html;
+            }
+
+            // 调整关节角度(使用步长)
+            async function adjustJointWithStep(jointIndex, direction) {
+                // direction: 1 表示增加,-1 表示减少
+                const step = getStepSize();
+                const delta = direction * step;
+                await adjustJoint(jointIndex, delta);
+            }
+
+            // 调整关节角度(直接指定变化量)
+            async function adjustJoint(jointIndex, delta) {
+                try {
+                    const response = await fetch('/arm/status');
+                    if (!response.ok) return;
+                    const data = await response.json();
+                    if (!data.connected || !data.angles) return;
+
+                    const currentAngles = data.angles;
+                    const newAngles = [...currentAngles];
+                    newAngles[jointIndex] += delta;
+
+                    await moveArmToAngles(newAngles);
+                } catch (error) {
+                    console.error('调整关节失败:', error);
+                }
+            }
+
+            // 移动单个关节到指定角度
+            async function moveJoint(jointIndex) {
+                const input = document.getElementById(`joint-input-${jointIndex}`);
+                const targetAngle = parseFloat(input.value);
+                if (isNaN(targetAngle)) return;
+
+                try {
+                    const response = await fetch('/arm/status');
+                    if (!response.ok) return;
+                    const data = await response.json();
+                    if (!data.connected || !data.angles) return;
+
+                    const currentAngles = data.angles;
+                    const newAngles = [...currentAngles];
+                    newAngles[jointIndex] = targetAngle;
+
+                    await moveArmToAngles(newAngles);
+                } catch (error) {
+                    console.error('移动关节失败:', error);
+                }
+            }
+
+            // 移动机械臂到指定角度
+            async function moveArmToAngles(angles) {
+                try {
+                    const response = await fetch('/arm/movej', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ angles: angles, speed: 20, blend: 0, block: 1 })
+                    });
+
+                    if (response.ok) {
+                        // 稍后刷新状态
+                        setTimeout(refreshArmStatus, 500);
+                    } else {
+                        const error = await response.text();
+                        console.error('移动失败:', error);
+                    }
+                } catch (error) {
+                    console.error('移动请求失败:', error);
+                }
+            }
+
+            // 回零位
+            async function moveArmToHome() {
+                // 直接执行,无需确认
+                await moveArmToAngles([0, 0, 0, 0, 0, 0]);
+            }
+
+            // 紧急停止
+            async function stopArm() {
+                // 直接执行,无需确认
+                try {
+                    const response = await fetch('/arm/stop', { method: 'POST' });
+                    if (response.ok) {
+                        // 不再弹出alert,静默执行
+                        console.log('急停指令已发送');
+                    }
+                } catch (error) {
+                    console.error('停止失败:', error);
+                }
+            }
+
+            // 控制夹爪
+            async function controlGripper(action) {
+                try {
+                    const response = await fetch('/arm/gripper', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: action, speed: 300, force: 200, block: true, timeout: 5 })
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        // 不再弹出alert,静默执行
+                        console.log(`夹爪${action === 'pick' ? '抓取' : '释放'} ${data.success ? '成功' : '失败'}`);
+                    }
+                } catch (error) {
+                    console.error('夹爪控制失败:', error);
+                }
+            }
+
+            // 控制电源
+            async function controlArmPower(state) {
+                const action = state === 1 ? '上电' : '断电';
+                // 直接执行,无需确认
+                try {
+                    const response = await fetch('/arm/power', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ state: state })
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        // 不再弹出alert,静默执行
+                        console.log(`${action} ${data.success ? '成功' : '失败'}`);
+                    }
+                } catch (error) {
+                    console.error('电源控制失败:', error);
+                }
+            }
+
+            // 一键发送所有坐标
+            async function sendAllJoints() {
+                try {
+                    // 获取所有关节输入框的值
+                    const angles = [];
+                    let allValid = true;
+
+                    for (let i = 0; i < 6; i++) {
+                        const input = document.getElementById(`joint-input-${i}`);
+                        if (!input) {
+                            allValid = false;
+                            break;
+                        }
+                        const value = parseFloat(input.value);
+                        if (isNaN(value)) {
+                            allValid = false;
+                            console.log(`关节${i+1}请输入有效的数字`);
+                            break;
+                        }
+                        angles.push(value);
+                    }
+
+                    if (allValid && angles.length === 6) {
+                        await moveArmToAngles(angles);
+                    }
+                } catch (error) {
+                    console.error('发送所有坐标失败:', error);
+                }
+            }
+
+            // ==================== XYZ末端控制函数 ====================
+
+            // 移动到指定XYZ
+            async function moveToXYZ() {
+                const x = parseFloat(document.getElementById('movel-x')?.value || '0');
+                const y = parseFloat(document.getElementById('movel-y')?.value || '0');
+                const z = parseFloat(document.getElementById('movel-z')?.value || '0');
+                
+                const statusSpan = document.getElementById('arm-pose-display');
+                if (statusSpan) {
+                    statusSpan.textContent = `移动到 (${x.toFixed(3)}, ${y.toFixed(3)}, ${z.toFixed(3)})...`;
+                    statusSpan.className = 'mt-3 p-2 bg-white rounded-lg border text-sm text-yellow-600';
+                }
+                
+                try {
+                    const response = await fetch('/arm/movel', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ x, y, z, speed: 10, block: true })
+                    });
+                    
+                    const data = await response.json();
+                    if (response.ok && data.success) {
+                        if (statusSpan) {
+                            statusSpan.textContent = `[OK] 已移动到 (${x.toFixed(3)}, ${y.toFixed(3)}, ${z.toFixed(3)})`;
+                            statusSpan.className = 'mt-3 p-2 bg-white rounded-lg border text-sm text-green-600';
+                        }
+                        // 延迟刷新位姿
+                        setTimeout(refreshArmPose, 1000);
+                    } else {
+                        if (statusSpan) {
+                            statusSpan.textContent = `移动失败 (${data.detail || data.error || '未知错误'})`;
+                            statusSpan.className = 'mt-3 p-2 bg-white rounded-lg border text-sm text-red-600';
+                        }
+                    }
+                } catch (error) {
+                    if (statusSpan) {
+                        statusSpan.textContent = `请求失败: ${error.message}`;
+                        statusSpan.className = 'mt-3 p-2 bg-white rounded-lg border text-sm text-red-600';
+                    }
+                }
+            }
+
+            // 相对移动
+            async function moveRelative(dx, dy, dz) {
+                const statusSpan = document.getElementById('arm-pose-display');
+                if (statusSpan) {
+                    statusSpan.textContent = `相对移动 (${dx.toFixed(3)}, ${dy.toFixed(3)}, ${dz.toFixed(3)})...`;
+                    statusSpan.className = 'mt-3 p-2 bg-white rounded-lg border text-sm text-yellow-600';
+                }
+                
+                try {
+                    const response = await fetch('/arm/move_relative', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ dx, dy, dz, speed: 10, block: true })
+                    });
+                    
+                    const data = await response.json();
+                    if (response.ok && data.success) {
+                        if (statusSpan) {
+                            statusSpan.textContent = `[OK] 相对移动成功 (${dx.toFixed(3)}, ${dy.toFixed(3)}, ${dz.toFixed(3)})`;
+                            statusSpan.className = 'mt-3 p-2 bg-white rounded-lg border text-sm text-green-600';
+                        }
+                        setTimeout(refreshArmPose, 1000);
+                    } else {
+                        if (statusSpan) {
+                            const errCode = data.return_code !== undefined ? ` (返回码: ${data.return_code})` : '';
+                            const errDetail = data.detail ? `: ${data.detail}` : '';
+                            statusSpan.textContent = `移动失败${errCode}${errDetail}`;
+                            statusSpan.className = 'mt-3 p-2 bg-white rounded-lg border text-sm text-red-600';
+                        }
+                    }
+                } catch (error) {
+                    if (statusSpan) {
+                        statusSpan.textContent = `请求失败: ${error.message}`;
+                        statusSpan.className = 'mt-3 p-2 bg-white rounded-lg border text-sm text-red-600';
+                    }
+                }
+            }
+
+            // ========== 手眼标定 ==========
+            // 点击相机画面获取像素坐标
+            // 获取当前位姿填入标定框
+            async function getPoseForCalib() {
+                try {
+                    const resp = await fetch('/arm/pose');
+                    const data = await resp.json();
+                    if (data.connected) {
+                        document.getElementById('calib-robot-x').value = data.x?.toFixed(4) || '';
+                        document.getElementById('calib-robot-y').value = data.y?.toFixed(4) || '';
+                        document.getElementById('calib-robot-z').value = data.z?.toFixed(4) || '';
+                    }
+                } catch (e) {
+                    console.error('获取位姿失败:', e);
+                }
+            }
+
+            // 添加标定点
+                        async function addCalibrationPoint() {
+                const u = document.getElementById('calib-u').textContent;
+                const v = document.getElementById('calib-v').textContent;
+                const x = document.getElementById('calib-robot-x').value;
+                const y = document.getElementById('calib-robot-y').value;
+                const z = document.getElementById('calib-robot-z').value;
+                if (u === '-' || !x || !y) {
+                    alert('请先点击相机画面获取像素坐标，并输入机械臂坐标');
+                    return;
+                }
+                try {
+                    const resp = await fetch('/arm/calibration/add_point', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({u: parseInt(u), v: parseInt(v), robot_x: parseFloat(x), robot_y: parseFloat(y), robot_z: parseFloat(z || 0)})
+                    });
+                    const data = await resp.json();
+                    if (data.success) {
+                        refreshCalibPoints();
+                        document.getElementById('calib-u').textContent = '-';
+                        document.getElementById('calib-v').textContent = '-';
+                        document.getElementById('calib-result').textContent = `已添加 ${data.count} 个点`;
+                    }
+                } catch (e) {
+                    console.error('添加标定点失败:', e);
+                }
+            }
+
+            // 求解标定
+            async function solveCalibration() {
+                const resultDiv = document.getElementById('calib-result');
+                resultDiv.textContent = '计算中...';
+                try {
+                    const resp = await fetch('/arm/calibration/solve', {method: 'POST'});
+                    const data = await resp.json();
+                    if (data.success) {
+                        resultDiv.innerHTML = `标定完成 相机位置: X=${data.tvec[0]?.toFixed(3)} Y=${data.tvec[1]?.toFixed(3)} Z=${data.tvec[2]?.toFixed(3)}`;
+                    } else {
+                        resultDiv.textContent = `标定失败: ${data.detail}`;
+                    }
+                } catch (e) {
+                    resultDiv.textContent = `请求失败: ${e.message}`;
+                }
+            }
+
+            // 刷新标定点列表
+            async function refreshCalibPoints() {
+                const listDiv = document.getElementById('calib-points-list');
+                const countSpan = document.getElementById('calib-points-count');
+                try {
+                    const resp = await fetch('/arm/calibration/points');
+                    const data = await resp.json();
+                    calibPointsCache = data.points || [];
+                    if (countSpan) {
+                        countSpan.textContent = data.count > 0 ? `${data.count} 个点` : '';
+                    }
+                    if (data.count === 0) {
+                        listDiv.classList.add('hidden');
+                    } else {
+                        listDiv.classList.remove('hidden');
+                        listDiv.innerHTML = data.points.map(p =>
+                            `<div>#${p.index+1}: (${p.u},${p.v}) → (${p.x.toFixed(3)},${p.y.toFixed(3)},${p.z.toFixed(3)})</div>`
+                        ).join('');
+                    }
+                } catch (e) {
+                    console.error('刷新标定点失败:', e);
+                }
+            }
+
+
+            // ========== 手眼标定 (多角度) ==========
+            // 拍摄样本: 移臂到某位姿 -> 拍照 + 记录臂位姿
+            async function takeCalibSample() {
+                const statusEl = document.getElementById('calib-sample-status');
+                statusEl.textContent = '检测中...';
+                try {
+                    const resp = await fetch('/arm/calibration/take_sample', {method: 'POST'});
+                    const data = await resp.json();
+                    if (data.success) {
+                        const idx = data.sample_index + 1;
+                        const p = data.pose;
+                        statusEl.textContent = '样本' + idx + '/' + data.total + '  (X:' + p.x.toFixed(3) + ' Y:' + p.y.toFixed(3) + ' Z:' + p.z.toFixed(3) + ')';
+                    } else {
+                        statusEl.textContent = '失败: ' + (data.detail || '检测失败');
+                    }
+                } catch (e) {
+                    statusEl.textContent = '请求失败: ' + e.message;
+                }
+            }
+
+            // 求解手眼标定
+            async function solveHandEye() {
+                const resultEl = document.getElementById('calib-result');
+                resultEl.textContent = '计算中...';
+                try {
+                    const resp = await fetch('/arm/calibration/solve_handeye', {method: 'POST'});
+                    const data = await resp.json();
+                    if (data.success) {
+                        const m = data.cam2gripper;
+                        resultEl.innerHTML = '标定完成! 使用 ' + data.samples_used + ' 组样本';
+                    } else {
+                        resultEl.textContent = '失败: ' + (data.detail || '未知错误');
+                    }
+                } catch (e) {
+                    resultEl.textContent = '请求失败: ' + e.message;
+                }
+            }
+
+            // 清除样本
+            async function clearCalibSamples() {
+                try {
+                    await fetch('/arm/calibration/clear', {method: 'POST'});
+                    document.getElementById('calib-sample-status').textContent = '尚未采集样本';
+                    document.getElementById('calib-result').textContent = '';
+                } catch (e) {
+                    console.error('清除失败:', e);
+                }
+            }
+
+            // 测试标定: 点击相机画面 -> 臂移动到该点位
+            async function testCalibration() {
+                const img = document.getElementById('video-feed');
+                if (!img) return;
+                // Wait for a click on the video feed, then send to backend
+                const testResult = document.getElementById('test-result');
+                testResult.textContent = '点击相机画面选择目标点...';
+
+                const clickHandler = async function(e) {
+                    img.removeEventListener('click', clickHandler);
+                    const rect = img.getBoundingClientRect();
+                    const dispW = Math.round(rect.width);
+                    const dispH = Math.round(rect.height);
+                    const u = Math.round(e.clientX - rect.left);
+                    const v = Math.round(e.clientY - rect.top);
+                    testResult.textContent = '计算中... (' + u + ', ' + v + ')';
+                    try {
+                        const resp = await fetch('/arm/calibration/test_pixel', {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({u: u, v: v, display_w: dispW, display_h: dispH, depth: 0.3})
+                        });
+                        const data = await resp.json();
+                        if (data.success) {
+                            const t = data.target;
+                            testResult.textContent = '已移动到 (' + t.x.toFixed(3) + ', ' + t.y.toFixed(3) + ', ' + t.z.toFixed(3) + ')';
+                        } else {
+                            testResult.textContent = '失败: ' + (data.detail || '未知');
+                        }
+                    } catch (e) {
+                        testResult.textContent = '请求失败: ' + e.message;
+                    }
+                };
+                img.addEventListener('click', clickHandler);
+            }
+
+            // ========== 固定照片操作 ==========
+            async function captureReferencePhoto() {
+                const status = document.getElementById('capture-status');
+                status.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>拍照中...';
+                status.className = 'text-sm text-blue-600';
+                try {
+                    const resp = await fetch('/arm/capture_photo', {method: 'POST'});
+                    const data = await resp.json();
+                    if (data.success) {
+                        // 显示照片
+                        const container = document.getElementById('captured-photo-container');
+                        const img = document.getElementById('captured-photo-img');
+                        const placeholder = document.getElementById('captured-photo-placeholder');
+                        img.src = 'data:image/jpeg;base64,' + data.image;
+                        container.classList.remove('hidden');
+                        placeholder.classList.add('hidden');
+                        // 更新状态
+                        const pose = data.arm_pose;
+                        status.innerHTML = '[OK] ' + data.width + 'x' + data.height + ' 臂位姿: (' +
+                            pose.x.toFixed(3) + ', ' + pose.y.toFixed(3) + ', ' + pose.z.toFixed(3) + ')';
+                        status.className = 'text-sm text-green-600';
+                        addMessage('system', '固定照片已拍摄，可点击照片上的目标点或使用VLM聊天定位');
+                    } else {
+                        status.textContent = '拍照失败: ' + (data.detail || '未知');
+                        status.className = 'text-sm text-red-600';
+                    }
+                } catch (e) {
+                    status.textContent = '请求异常: ' + e.message;
+                    status.className = 'text-sm text-red-600';
+                }
+            }
+
+            async function clearReferencePhoto() {
+                try {
+                    await fetch('/arm/clear_captured_photo', {method: 'POST'});
+                    const container = document.getElementById('captured-photo-container');
+                    const placeholder = document.getElementById('captured-photo-placeholder');
+                    container.classList.add('hidden');
+                    placeholder.classList.remove('hidden');
+                    document.getElementById('capture-status').textContent = '已清除';
+                    document.getElementById('capture-status').className = 'text-sm text-gray-600';
+                } catch (e) {
+                    console.error('清除照片失败:', e);
+                }
+            }
+
+            async function onCapturedPhotoClick(evt) {
+                const img = document.getElementById('captured-photo-img');
+                if (!img || img.src === '') return;
+                const rect = img.getBoundingClientRect();
+                const dispW = Math.round(rect.width);
+                const dispH = Math.round(rect.height);
+                const u = Math.round(evt.clientX - rect.left);
+                const v = Math.round(evt.clientY - rect.top);
+                const status = document.getElementById('capture-status');
+                status.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>移动到 (' + u + ', ' + v + ')...';
+                try {
+                    const resp = await fetch('/arm/calibration/test_pixel', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({u: u, v: v, display_w: dispW, display_h: dispH, depth: 0.3})
+                    });
+                    const data = await resp.json();
+                    if (data.success) {
+                        const t = data.target;
+                        status.innerHTML = '[OK] 已移动到 (' + t.x.toFixed(3) + ', ' + t.y.toFixed(3) + ', ' + t.z.toFixed(3) + ')';
+                        status.className = 'text-sm text-green-600';
+                    } else {
+                        status.textContent = '移动失败: ' + (data.detail || '未知');
+                        status.className = 'text-sm text-red-600';
+                    }
+                } catch (e) {
+                    status.textContent = '请求异常: ' + e.message;
+                    status.className = 'text-sm text-red-600';
+                }
+            }
+
+            // ========== 自动检测棋盘格 ==========
+                        async function autoDetectChessboard() {
+                const statusDiv = document.getElementById('chessboard-status');
+                statusDiv.textContent = '检测中...';
+                try {
+                    const resp = await fetch('/arm/calibration/detect_chessboard', {method: 'POST'});
+                    const data = await resp.json();
+                    if (data.success) {
+                        detectedCorners = data.corners;
+                        const w = data.grid_w, h = data.grid_h;
+                        statusDiv.innerHTML = '[OK] 检测到 <strong>' + data.total + '</strong> 个角点 (' + w + 'x' + h + ')';
+                        statusDiv.className = 'text-xs text-green-700 mb-2';
+                        refreshCalibPoints();
+                        // 高亮第一个角点
+                        if (detectedCorners.length > 0) {
+                            document.getElementById('calib-u').textContent = detectedCorners[0].u;
+                            document.getElementById('calib-v').textContent = detectedCorners[0].v;
+                            document.getElementById('calib-corner-idx').textContent = '0';
+                        }
+                        alert('检测到 ' + data.total + ' 个角点! 点击相机画面选角点, 移臂到该角点上方输入坐标');
+                    } else {
+                        statusDiv.textContent = '[ERR] ' + (data.detail || '检测失败');
+                        statusDiv.className = 'text-xs text-red-600 mb-2';
+                    }
+                } catch (e) {
+                    statusDiv.textContent = '请求失败: ' + e.message;
+                    statusDiv.className = 'text-xs text-red-600 mb-2';
+                }
+            }
+
+            // 点击画面时匹配最近的棋盘格角点
+            document.addEventListener('click', function(e) {
+                const img = document.getElementById('video-feed');
+                if (!img || detectedCorners.length === 0) return;
+                const rect = img.getBoundingClientRect();
+                if (e.clientX >= rect.left && e.clientX <= rect.right &&
+                    e.clientY >= rect.top && e.clientY <= rect.bottom) {
+                    const clickU = Math.round(e.clientX - rect.left);
+                    const clickV = Math.round(e.clientY - rect.top);
+                    // Find nearest corner
+                    let bestIdx = 0, bestDist = Infinity;
+                    for (let i = 0; i < detectedCorners.length; i++) {
+                        const c = detectedCorners[i];
+                        const dist = Math.pow(c.u - clickU, 2) + Math.pow(c.v - clickV, 2);
+                        if (dist < bestDist) {
+                            bestDist = dist;
+                            bestIdx = i;
+                        }
+                    }
+                    document.getElementById('calib-u').textContent = detectedCorners[bestIdx].u;
+                    document.getElementById('calib-v').textContent = detectedCorners[bestIdx].v;
+                    document.getElementById('calib-corner-idx').textContent = bestIdx;
+                }
+            });
+
+            // 生成全部标定点
+            async function generateAllPoints() {
+                const idxText = document.getElementById('calib-corner-idx').textContent;
+                const cornerIndex = parseInt(idxText);
+                const x = document.getElementById('calib-robot-x').value;
+                const y = document.getElementById('calib-robot-y').value;
+                const z = document.getElementById('calib-robot-z').value;
+
+                if (isNaN(cornerIndex) || !x || !y) {
+                    alert('请先点击自动检测棋盘格，选择角点并输入机械臂坐标');
+                    return;
+                }
+                try {
+                    const resp = await fetch('/arm/calibration/generate_from_corner', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({
+                            corner_index: cornerIndex,
+                            robot_x: parseFloat(x),
+                            robot_y: parseFloat(y),
+                            robot_z: parseFloat(z || 0)
+                        })
+                    });
+                    const data = await resp.json();
+                    if (data.success) {
+                        document.getElementById('calib-result').textContent =
+                            'OK 已生成 ' + data.count + ' 个标定点! 原点(' + data.origin.x.toFixed(3) + ', ' + data.origin.y.toFixed(3) + ')';
+                        refreshCalibPoints();
+                    } else {
+                        document.getElementById('calib-result').textContent = '[ERR] ' + (data.detail || '失败');
+                    }
+                } catch (e) {
+                    document.getElementById('calib-result').textContent = '[ERR] ' + e.message;
+                }
+            }
+            // 清除标定点
+            async function clearCalibrationPoints() {
+                if (!confirm('确认清除所有标定点？')) return;
+                try {
+                    await fetch('/arm/calibration/clear', {method: 'POST'});
+                    refreshCalibPoints();
+                    document.getElementById('calib-result').textContent = '';
+                } catch (e) {
+                    console.error('清除失败:', e);
+                }
+            }
+
+            // 刷新末端位姿显示
+            async function refreshArmPose() {
+                const display = document.getElementById('arm-pose-display');
+                if (!display) return;
+                
+                try {
+                    const response = await fetch('/arm/pose');
+                    if (response.ok) {
+                        const data = await response.json();
+                        if (data.connected) {
+                            let text = `末端: X=${data.x?.toFixed(3) || '?'} Y=${data.y?.toFixed(3) || '?'} Z=${data.z?.toFixed(3) || '?'}`;
+                            if (data.rx !== undefined) {
+                                text += ` | RX=${data.rx?.toFixed(2) || '?'} RY=${data.ry?.toFixed(2) || '?'} RZ=${data.rz?.toFixed(2) || '?'}`;
+                            }
+                            display.textContent = text;
+                            display.className = 'mt-3 p-2 bg-white rounded-lg border text-sm text-gray-600';
+                        } else {
+                            display.textContent = `获取位姿失败: ${data.error}`;
+                            display.className = 'mt-3 p-2 bg-white rounded-lg border text-sm text-red-600';
+                        }
+                    }
+                } catch (error) {
+                    console.error('刷新位姿失败:', error);
+                }
+            }
+
+            // 保存预设
+            async function savePreset() {
+                const presetNameInput = document.getElementById('preset-name');
+                const presetName = presetNameInput ? presetNameInput.value.trim() : '';
+
+                if (!presetName) {
+                    console.log('请输入预设名称');
+                    return;
+                }
+
+                try {
+                    // 先获取当前机械臂状态
+                    const statusResponse = await fetch('/arm/status');
+                    if (!statusResponse.ok) {
+                        console.log('无法获取机械臂状态');
+                        return;
+                    }
+
+                    const statusData = await statusResponse.json();
+                    if (!statusData.connected || !statusData.angles) {
+                        console.log('机械臂未连接或无法获取角度');
+                        return;
+                    }
+
+                    // 保存预设(后端会从机械臂获取当前角度)
+                    const response = await fetch('/arm/presets', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name: presetName })
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        console.log(`预设 '${presetName}' 保存成功`);
+                        // 清空输入框
+                        if (presetNameInput) presetNameInput.value = '';
+                        // 刷新预设列表
+                        refreshPresets();
+                    } else {
+                        const errorText = await response.text();
+                        console.error(`保存失败: ${errorText}`);
+                    }
+                } catch (error) {
+                    console.error('保存预设失败:', error);
+                }
+            }
+
+            // 刷新预设列表
+            async function refreshPresets() {
+                try {
+                    const response = await fetch('/arm/presets');
+                    if (response.ok) {
+                        const data = await response.json();
+                        updatePresetList(data.presets);
+                    }
+                } catch (error) {
+                    console.error('刷新预设列表失败:', error);
+                }
+            }
+
+            // 更新预设列表显示
+            function updatePresetList(presets) {
+                const presetList = document.getElementById('preset-list');
+                if (!presetList) return;
+
+                if (!presets || Object.keys(presets).length === 0) {
+                    presetList.innerHTML = `
+                        <div class="text-center text-gray-500 py-4">
+                            暂无预设,请先保存
+                        </div>
+                    `;
+                    return;
+                }
+
+                let html = '';
+                Object.entries(presets).forEach(([name, angles]) => {
+                    const anglesStr = angles.map(a => a.toFixed(2)).join(', ');
+                    html += `
+                    <div class="flex items-center justify-between p-3 bg-white rounded-lg border border-gray-200 hover:bg-gray-50">
+                        <div>
+                            <div class="font-medium text-gray-800">${name}</div>
+                            <div class="text-xs text-gray-600 mt-1">${anglesStr}°</div>
+                        </div>
+                        <div class="flex space-x-2">
+                            <button onclick="loadPreset('${name}')" class="px-3 py-1 bg-blue-100 text-blue-700 rounded text-sm hover:bg-blue-200">
+                                移动
+                            </button>
+                            <button onclick="deletePreset('${name}')" class="px-3 py-1 bg-red-100 text-red-700 rounded text-sm hover:bg-red-200">
+                                删除
+                            </button>
+                        </div>
+                    </div>
+                    `;
+                });
+
+                presetList.innerHTML = html;
+            }
+
+            // 加载预设
+            async function loadPreset(presetName) {
+                // 直接执行,无需确认
+                try {
+                    const response = await fetch(`/arm/presets/${presetName}/move`, {
+                        method: 'POST'
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        // 不再弹出alert,静默执行
+                        console.log(`移动到预设 '${presetName}' ${data.success ? '成功' : '失败'}`);
+                        // 稍后刷新状态
+                        setTimeout(refreshArmStatus, 500);
+                    } else {
+                        const errorText = await response.text();
+                        console.error(`移动失败: ${errorText}`);
+                    }
+                } catch (error) {
+                    console.error('加载预设失败:', error);
+                }
+            }
+
+            // 删除预设
+            async function deletePreset(presetName) {
+                // 直接执行,无需确认
+                try {
+                    const response = await fetch(`/arm/presets/${presetName}`, {
+                        method: 'DELETE'
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        // 不再弹出alert,静默执行
+                        console.log(`预设 '${presetName}' 删除成功`);
+                        // 刷新预设列表
+                        refreshPresets();
+                    } else {
+                        const errorText = await response.text();
+                        console.error(`删除失败: ${errorText}`);
+                    }
+                } catch (error) {
+                    console.error('删除预设失败:', error);
+                }
+            }
+
+            // 安全关闭
+            async function safeShutdown() {
+                // 直接执行,无需确认
+                try {
+                    const response = await fetch('/arm/safe_shutdown', {
+                        method: 'POST'
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        // 不再弹出alert,静默执行
+                        console.log(`安全关闭 ${data.success ? '成功' : '失败'}: ${data.message || ''}`);
+                    } else {
+                        const errorText = await response.text();
+                        console.error(`安全关闭失败: ${errorText}`);
+                    }
+                } catch (error) {
+                    console.error('安全关闭失败:', error);
+                }
+            }
+
+            // 紧急断电
+            async function emergencyPowerOff() {
+                // 直接执行,无需确认
+                try {
+                    const response = await fetch('/arm/emergency_power_off', {
+                        method: 'POST'
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        // 不再弹出alert,静默执行
+                        console.log(`紧急断电 ${data.success ? '成功' : '失败'}`);
+                    } else {
+                        const errorText = await response.text();
+                        console.error(`紧急断电失败: ${errorText}`);
+                    }
+                } catch (error) {
+                    console.error('紧急断电失败:', error);
+                }
+            }
+
+            // 刷新画面(智能切换相机源)
+            async function restartCamera() {
+                const statusSpan = document.getElementById('camera-source-status');
+                
+                // 调用updateCameraSource处理所有事情(包括文件上传和源切换)
+                const success = await updateCameraSource();
+                
+                if (statusSpan) {
+                    if (success) {
+                        statusSpan.textContent = '画面刷新成功';
+                        statusSpan.className = 'text-sm text-green-600';
+                        // 自动刷新视频流
+                        setTimeout(() => {
+                            const videoFeed = document.getElementById('video-feed');
+                            if (videoFeed) {
+                                videoFeed.src = '/video_feed?t=' + new Date().getTime();
+                            }
+                        }, 500);
+                    } else {
+                        // updateCameraSource已经设置了错误信息
+                        // 这里可以添加额外的错误处理
+                    }
+                }
+            }
+
+            // 初始化相机源设置
+            async function initCameraSource() {
+                try {
+                    const response = await fetch('/camera/source');
+                    if (response.ok) {
+                        const data = await response.json();
+                        const sourceSelect = document.getElementById('camera-source-select');
+                        const localImagePathInput = document.getElementById('camera-local-image-path');
+
+                        if (sourceSelect) {
+                            sourceSelect.value = data.source;
+                        }
+                        if (localImagePathInput && data.local_image_path) {
+                            localImagePathInput.value = data.local_image_path;
+                        }
+                    }
+                } catch (error) {
+                    console.error('初始化相机源设置失败:', error);
+                }
+            }
+
+            // 文件选择器处理
+            function setupFileSelector() {
+                const fileInput = document.getElementById('camera-local-image-file');
+                const pathInput = document.getElementById('camera-local-image-path');
+                const fileNameSpan = document.getElementById('camera-file-name');
+                const sourceSelect = document.getElementById('camera-source-select');
+
+                if (!fileInput) return;
+
+                // 文件选择变化时更新路径输入框
+                fileInput.addEventListener('change', function(event) {
+                    if (event.target.files && event.target.files.length > 0) {
+                        const file = event.target.files[0];
+                        const filePath = file.path || URL.createObjectURL(file);
+
+                        // 如果是本地文件路径(Electron环境),使用实际路径
+                        if (file.path) {
+                            // Windows路径,直接使用
+                            pathInput.value = file.path;
+                            fileNameSpan.textContent = file.name;
+                            fileNameSpan.title = file.path;
+
+                            // 自动切换到本地图片模式
+                            if (sourceSelect) {
+                                sourceSelect.value = 'local_image';
+                            }
+
+                            console.log('选择本地文件:', file.path);
+                        } else {
+                            // 浏览器环境,使用File API(需要用户点击刷新画面后上传)
+                            // 这里只能显示文件名,实际需要上传到服务器
+                            pathInput.value = file.name;
+                            fileNameSpan.textContent = file.name;
+                            fileNameSpan.title = "需要点击'刷新画面'上传文件";
+
+                            // 创建FormData准备上传
+                            const formData = new FormData();
+                            formData.append('file', file);
+
+                            // 暂时存储文件对象,等待刷新时上传
+                            fileInput._selectedFile = file;
+
+                            console.log('选择浏览器文件:', file.name);
+                        }
+                    }
+                });
+
+                // 当切换到本地图片模式时,显示文件选择提示
+                if (sourceSelect) {
+                    sourceSelect.addEventListener('change', function() {
+                        if (this.value === 'local_image') {
+                            fileNameSpan.textContent = '请选择图片文件';
+                            fileNameSpan.className = 'text-sm text-blue-600';
+                        }
+                    });
+                }
+            }
+
+            // 修改updateCameraSource函数以支持文件上传
+            async function updateCameraSource() {
+                const sourceSelect = document.getElementById('camera-source-select');
+                const localImagePathInput = document.getElementById('camera-local-image-path');
+                const fileInput = document.getElementById('camera-local-image-file');
+                const statusSpan = document.getElementById('camera-source-status');
+
+                if (!sourceSelect || !localImagePathInput || !statusSpan) {
+                    if (statusSpan) {
+                        statusSpan.textContent = '相机源控制元素未找到';
+                        statusSpan.className = 'text-sm text-red-600';
+                    }
+                    return false;
+                }
+
+                const source = sourceSelect.value;
+                let localImagePath = localImagePathInput.value.trim();
+
+                // 检查是否有通过文件选择器选择的文件(浏览器环境)
+                if (fileInput && fileInput._selectedFile && source === 'local_image') {
+                    // 上传文件到服务器
+                    statusSpan.textContent = '正在上传图片文件...';
+                    statusSpan.className = 'text-sm text-yellow-600';
+
+                    try {
+                        const formData = new FormData();
+                        formData.append('file', fileInput._selectedFile);
+
+                        const uploadResponse = await fetch('/upload_local_image', {
+                            method: 'POST',
+                            body: formData
+                        });
+
+                        if (uploadResponse.ok) {
+                            const uploadData = await uploadResponse.json();
+                            if (uploadData.success) {
+                                localImagePath = uploadData.file_path;
+                                localImagePathInput.value = localImagePath;
+                                fileInput._selectedFile = null; // 清除缓存
+
+                                statusSpan.textContent = `文件上传成功: ${uploadData.file_name}`;
+                                statusSpan.className = 'text-sm text-green-600';
+                            } else {
+                                statusSpan.textContent = `文件上传失败: ${uploadData.error}`;
+                                statusSpan.className = 'text-sm text-red-600';
+                                return false;
+                            }
+                        } else {
+                            const errorText = await uploadResponse.text();
+                            statusSpan.textContent = `文件上传请求失败: ${errorText}`;
+                            statusSpan.className = 'text-sm text-red-600';
+                            return false;
+                        }
+                    } catch (error) {
+                        statusSpan.textContent = `文件上传异常: ${error.message}`;
+                        statusSpan.className = 'text-sm text-red-600';
+                        return false;
+                    }
+                }
+
+                const requestBody = {
+                    source: source
+                };
+
+                if (localImagePath) {
+                    requestBody.local_image_path = localImagePath;
+                }
+
+                try {
+                    const response = await fetch('/camera/source', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(requestBody)
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        statusSpan.textContent = `设置已更新: ${data.message}`;
+                        statusSpan.className = 'text-sm text-green-600';
+                        return true;
+                    } else {
+                        const errorText = await response.text();
+                        statusSpan.textContent = `更新失败: ${errorText}`;
+                        statusSpan.className = 'text-sm text-red-600';
+                        return false;
+                    }
+                } catch (error) {
+                    statusSpan.textContent = `请求失败: ${error.message}`;
+                    statusSpan.className = 'text-sm text-red-600';
+                    return false;
+                }
+            }
+
+            // 初始化时加载预设列表
+            document.addEventListener('DOMContentLoaded', function() {
+                // 原有的初始化代码
+                const panel = document.getElementById('arm-control-panel');
+                panel.style.maxHeight = panel.scrollHeight + 'px';
+                panel.style.opacity = '1';
+                // 初始化相机源设置
+                initCameraSource();
+                // 设置文件选择器
+                setupFileSelector();
+                // 初始加载机械臂状态
+                refreshArmStatus();
+                // 初始加载预设列表
+                refreshPresets();
+                // 每2秒更新一次状态
+                setInterval(refreshArmStatus, 2000);
+                // 每5秒刷新末端位姿
+                setTimeout(() => {
+                    refreshArmPose();
+                    setInterval(refreshArmPose, 5000);
+                }, 500);
+            });
+        </script>
+    </body>
+    </html>
+    
